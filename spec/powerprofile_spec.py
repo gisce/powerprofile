@@ -447,6 +447,34 @@ with description('PowerProfile class'):
                 expect(self.powpro.has_duplicates()[0]).to(be_true)
                 expect(lambda: self.powpro.check()).to(raise_error(PowerProfileDuplicatedTimes))
 
+        with context('filling gaps in a curve with duplicates'):
+            with before.each:
+                self.first = LOCAL_TZ.localize(datetime(2026, 1, 1, 1))
+                self.missing = self.first + timedelta(hours=1)
+                self.last = self.first + timedelta(hours=2)
+                self.powpro.load([
+                    {'timestamp': self.first, 'ai': 10},
+                    {'timestamp': self.first, 'ai': 20},
+                    {'timestamp': self.last, 'ai': 30},
+                ])
+
+            with it('keeps the first reading and fills the missing hour'):
+                self.powpro.fill_gaps(self.first, self.last, {'ai': 0})
+
+                expect(self.powpro.curve['timestamp'].tolist()).to(
+                    equal([self.first, self.missing, self.last])
+                )
+                expect(self.powpro.curve['ai'].tolist()).to(equal([10, 0, 30]))
+
+            with it('preserves the original curve when the start date is invalid'):
+                original = self.powpro.curve.copy()
+                naive_start = self.first.replace(tzinfo=None)
+
+                expect(lambda: self.powpro.fill_gaps(naive_start, self.last)).to(
+                    raise_error(TypeError, "ERROR: [start] must be a localized datetime")
+                )
+                pd.testing.assert_frame_equal(self.powpro.curve, original)
+
         with context('curve fixed'):
             with it('returns true valid and cch_fact is true on all registers'):
                 self.powpro.load(self.curve)
