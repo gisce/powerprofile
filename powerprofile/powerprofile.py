@@ -180,15 +180,16 @@ class PowerProfile():
             df_hours = set([TIMEZONE.normalize(dt + timedelta(seconds=x * self.SAMPLING_INTERVAL)) for x in range(0, int(samples))])
             return False, sorted(list(df_hours))
         elif counter != samples or counter != self.unique_samples:
-            ids = set(self.curve[self.datetime_field])
-            dt = start
-            df_hours = set([TIMEZONE.normalize(dt + timedelta(seconds=x * self.SAMPLING_INTERVAL)) for x in range(0, int(samples))])
-            not_found = sorted(list(df_hours - ids))
-            if len(not_found):
-                not_found_list = not_found
-            else:
-                not_found_list = [dt]
-            return False, not_found_list
+            # Local pandas Timestamps can hash differently from equivalent
+            # datetimes during the repeated hour. Compare instants in UTC.
+            ids = set(self.curve[self.datetime_field].dt.tz_convert(UTC_TIMEZONE))
+            utc_start = start.astimezone(UTC_TIMEZONE)
+            not_found = []
+            for x in range(int(samples)):
+                expected = utc_start + timedelta(seconds=x * self.SAMPLING_INTERVAL)
+                if expected not in ids:
+                    not_found.append(expected.astimezone(TIMEZONE))
+            return False, not_found or [start]
         return True, None
 
     def get_all_holes(self):
