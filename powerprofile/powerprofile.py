@@ -727,6 +727,34 @@ class PowerProfile():
         )
         return csvfile.getvalue()
 
+    def get_subcurve_by_datetime(self, start, end):
+        """Return a new profile with readings whose timestamps are in (start, end].
+
+        Both bounds must be timezone-aware datetimes. The result uses the first
+        and last selected timestamps as its bounds, or None if no readings match.
+        """
+        for name, bound in (('start', start), ('end', end)):
+            if (not isinstance(bound, datetime) or bound.tzinfo is None
+                    or bound.utcoffset() is None):
+                raise TypeError('ERROR: [{}] must be a localized datetime'.format(name))
+
+        start = start.astimezone(UTC_TIMEZONE)
+        end = end.astimezone(UTC_TIMEZONE)
+        if end < start:
+            raise ValueError('ERROR: [end] must be at or after [start]')
+        if self.curve is None:
+            raise ValueError('ERROR: profile must be loaded before extracting a subcurve')
+
+        timestamps = self.curve[self.datetime_field]
+        selected = self.curve.loc[(timestamps > start) & (timestamps <= end)]
+        result = self.__class__(self.datetime_field)
+        result.data_fields = copy.copy(self.data_fields)
+        result.curve = selected.reset_index(drop=True)
+        if not result.curve.empty:
+            result.start = result.curve[self.datetime_field].iloc[0]
+            result.end = result.curve[self.datetime_field].iloc[-1]
+        return result
+
     def get_complete_daily_subcurve(self):
         """
         Returns partial curve from first hour to last complete day without gaps nor duplicities

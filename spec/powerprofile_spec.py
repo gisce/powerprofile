@@ -74,6 +74,88 @@ with description('PowerProfile class'):
             powerprofile = PowerProfile()
 
             expect(powerprofile).to(be_a(PowerProfile))
+    with context('get_subcurve_by_datetime'):
+        with before.each:
+            self.start = LOCAL_TZ.localize(datetime(2020, 3, 11, 10))
+            self.end = self.start + timedelta(hours=1)
+
+        with it('excludes the start and includes the end at both sampling intervals'):
+            for profile_type in (PowerProfile, PowerProfileQh):
+                profile = profile_type()
+                interval = timedelta(seconds=profile.SAMPLING_INTERVAL)
+                in_range = [self.start + interval * i
+                            for i in range(1, 3600 // profile.SAMPLING_INTERVAL + 1)]
+                timestamps = [self.start] + in_range + [self.end + interval]
+                profile.load([{'timestamp': ts, 'value': 1} for ts in timestamps])
+
+                result = profile.get_subcurve_by_datetime(self.start, self.end)
+
+                expect(result.__class__).to(be(profile_type))
+                expect(result.curve['timestamp'].tolist()).to(equal(in_range))
+                expect(result.start).to(equal(in_range[0]))
+                expect(result.end).to(equal(self.end))
+                expect(result.curve.index.tolist()).to(equal(list(range(len(in_range)))))
+
+        with it('preserves custom fields and duplicates when bounds fall between readings'):
+            profile = PowerProfile(datetime_field='measured_at')
+            timestamps = [self.start, self.end, self.end, self.end + timedelta(hours=2)]
+            profile.load([{'measured_at': ts, 'energy': 4, 'source': 'meter'}
+                          for ts in timestamps], data_fields=['energy'])
+
+            result = profile.get_subcurve_by_datetime(self.start + timedelta(minutes=5),
+                                                      self.end + timedelta(minutes=5))
+
+            expect(result.datetime_field).to(equal('measured_at'))
+            expect(result.data_fields).to(equal(['energy']))
+            expect(result.curve.columns.tolist()).to(equal(profile.curve.columns.tolist()))
+            expect(result.curve['measured_at'].tolist()).to(equal([self.end, self.end]))
+            result.curve.loc[0, 'energy'] = 10
+            expect(profile.curve['energy'].tolist()).to(equal([4, 4, 4, 4]))
+
+        with it('returns an empty profile for equal bounds or intervals without readings'):
+            profile = PowerProfileQh()
+            profile.load([{'timestamp': self.start, 'value': 1}])
+
+            for start, end in [(self.start, self.start), (self.end, self.end + timedelta(hours=1))]:
+                result = profile.get_subcurve_by_datetime(start, end)
+                expect(result.samples).to(equal(0))
+                expect(result.curve.columns.tolist()).to(equal(profile.curve.columns.tolist()))
+                expect(result.start).to(be(None))
+                expect(result.end).to(be(None))
+
+        with it('can slice a loaded empty profile'):
+            profile = PowerProfile()
+            profile.load([])
+
+            result = profile.get_subcurve_by_datetime(self.start, self.end)
+
+            expect(result.curve.empty).to(be_true)
+            expect(result.start).to(be(None))
+            expect(result.end).to(be(None))
+
+        with it('rejects invalid bounds and unloaded profiles'):
+            profile = PowerProfile()
+            expect(lambda: profile.get_subcurve_by_datetime(self.start, self.end)).to(raise_error(ValueError))
+            profile.load([])
+
+            for invalid_bound in ('2020-03-11', self.start.replace(tzinfo=None), pd.NaT):
+                expect(lambda: profile.get_subcurve_by_datetime(invalid_bound, self.end)).to(raise_error(TypeError))
+                expect(lambda: profile.get_subcurve_by_datetime(self.start, invalid_bound)).to(raise_error(TypeError))
+            expect(lambda: profile.get_subcurve_by_datetime(self.end, self.start)).to(raise_error(ValueError))
+
+        with it('distinguishes repeated local times when daylight saving ends'):
+            repeated_time = datetime(2020, 10, 25, 2, 15)
+            first = LOCAL_TZ.localize(repeated_time, is_dst=True)
+            second = LOCAL_TZ.localize(repeated_time, is_dst=False)
+            profile = PowerProfileQh()
+            profile.load([{'timestamp': first, 'value': 1}, {'timestamp': second, 'value': 2}])
+
+            result = profile.get_subcurve_by_datetime(first.astimezone(UTC_TZ), second)
+
+            expect(result.curve['value'].tolist()).to(equal([2]))
+            expect(result.start).to(equal(second))
+            expect(result.end).to(equal(second))
+
     with context('load function'):
         with context('with bad data'):
             with it('raises TypeError exception'):
